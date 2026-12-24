@@ -24,9 +24,9 @@ line.append(el('h2',post?'昨日赛果对照':'当期赛事'),el('span',status,'
 if(!post){let cols=el('div',null,'cols');for(let s of ['竞彩编号','开赛时间','对阵','最终结论','证据充分度'])cols.append(el('span',s));panel.append(cols)}
 if(!rows.length){let e=el('div',null,'empty');e.append(el('i'),el('h3',post?'暂无可复盘记录':data.status==='empty'?'体彩当期暂无在售场次':'当期场次尚未核实'),el('p',post?r.note:data.note));panel.append(e)}
 else if(post){if(r.stats){let s=el('div',null,'stats');for(let v of r.stats)s.append(el('span',v));panel.append(s)}
-for(let m of rows){let v=el('div',null,'review');v.append(el('h3',m.id+'　'+m.teams+'　'+m.score));for(let [k,l] of Object.entries({editor:'Scores24',initial:'独立初判',final:'综合结论',reason:'复盘'}))v.append(field(l,m[k]));panel.append(v)}
+for(let m of rows){let v=el('div',null,'review');v.append(el('h3',m.id+'　'+m.teams+'　'+m.score));for(let [k,l] of Object.entries({editor:'赛前参考',initial:'独立初判',final:'综合结论',reason:'复盘'}))v.append(field(l,m[k]));panel.append(v)}
 for(let t of r.comments||[])panel.append(el('p',t,'body'))}
-else{if(data.note)panel.append(el('p',data.note,'body'));for(let m of rows){let d=el('details',null,'match'),s=el('summary'),v=el('div',null,'body');for(let item of [m.id,m.time,m.teams,m.final,m.level])s.append(el(item===m.final?'strong':'span',item));v.append(field('赛事',m.league),field('网站比分',m.score),field('Scores24',m.editor),field('V42 初判',m.initial),field('关键依据',m.evidence),field('反证与时点',m.risk));if(m.url)v.append(link(['查看单场原文',m.url]));d.append(s,v);panel.append(d)}}
+else{if(data.note)panel.append(el('p',data.note,'body'));for(let m of rows){let d=el('details',null,'match'),s=el('summary'),v=el('div',null,'body');for(let item of [m.id,m.time,m.teams,m.final,m.level])s.append(el(item===m.final?'strong':'span',item));v.append(field('赛事',m.league),field('参考比分',m.score),field('赛前参考',m.editor),field('V42 初判',m.initial),field('关键依据',m.evidence),field('反证与时点',m.risk));d.append(s,v);panel.append(d)}}
 let src=post?r.sources:data.sources;if(src?.length){let det=el('details',null,'more'),b=el('div',null,'body');det.append(el('summary','数据来源与核验'));for(let p of src)b.append(link(p));det.append(b);panel.append(det)}
 $('report').replaceChildren(panel)}
 async function get(url){let r=await fetch(url,{cache:'no-store'});if(!r.ok)throw Error();return r.json()}
