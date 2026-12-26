@@ -1,27 +1,246 @@
-const $=id=>document.getElementById(id),el=(tag,txt,cls)=>{let n=document.createElement(tag);if(txt!=null)n.textContent=txt;if(cls)n.className=cls;return n};
-let data,post=false,archive=[],request=0;
-function fmt(t){return new Date(t+'T12:00:00+08:00').toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'long',day:'numeric',weekday:'short'})}
-function field(label,v){let p=el('p');p.append(el('b',label+'　'),document.createTextNode(v||'—'));return p}
-function link(pair){let a=el('a',pair[0]);if(/^https:\/\//.test(pair[1])){a.href=pair[1];a.target='_blank';a.rel='noopener noreferrer'}return a}
-function render(){
-if(!data)return;let r=data.review,rows=post?r.rows:data.matches,date=post?r.date:data.date;
-$('pre').classList.toggle('active',!post);$('post').classList.toggle('active',post);
-$('pre').setAttribute('aria-pressed',String(!post));$('post').setAttribute('aria-pressed',String(post));$('head').textContent=post?'复盘销售日':'竞彩足球日报';$('sub').replaceChildren(document.createTextNode(date.slice(5).replace('-',' / ')),el('span',date.slice(0,4)+' 年 · '+fmt(date).slice(-2)));
-$('stamp').textContent='更新于 '+new Date(data.checked).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})+' · 北京时间';
-let panel=el('div',null,'panel'),line=el('div',null,'line'),status=post?(rows.length?rows.length+' 场':'暂无判定'):({pending:'待核验',empty:'暂无在售场次',partial:'部分核验',ready:rows.length+' 场'})[data.status];
-line.append(el('h2',post?'赛果对照':'当期赛事'),el('span',status,'tag '+(/待核验|部分核验/.test(status)?'pending':'')));panel.append(line);
-if(!post&&rows.length){let cols=el('div',null,'cols');for(let s of ['竞彩编号','开赛时间','对阵','最终结论','证据充分度'])cols.append(el('span',s));panel.append(cols)}
-if(!rows.length){let e=el('div',null,'empty');e.append(el('h3',post?'暂无可复盘记录':data.status==='empty'?'体彩当期暂无在售场次':'当期场次尚未核实'),el('p',post?r.note:data.note));panel.append(e)}
-else if(post){if(r.stats){let s=el('div',null,'stats');for(let v of r.stats)s.append(el('span',v));panel.append(s)}
-for(let m of rows){let v=el('div',null,'review');v.append(el('h3',m.id+'　'+m.teams+'　'+m.score));for(let [k,l] of Object.entries({editor:'赛前参考',initial:'独立初判',final:'综合结论',reason:'复盘'}))v.append(field(l,m[k]));panel.append(v)}
-for(let t of r.comments||[])panel.append(el('p',t,'body'))}
-else{if(data.note)panel.append(el('p',data.note,'body'));for(let m of rows){let d=el('details',null,'match'),s=el('summary'),v=el('div',null,'body');for(let item of [m.id,m.time,m.teams,m.final,m.level])s.append(el(item===m.final?'strong':'span',item));v.append(field('赛事',m.league),field('参考比分',m.score),field('赛前参考',m.editor),field('V42 初判',m.initial),field('关键依据',m.evidence),field('反证与时点',m.risk));d.append(s,v);panel.append(d)}}
-let src=post?r.sources:data.sources;if(src?.length){let det=el('details',null,'more'),b=el('div',null,'body');det.append(el('summary','数据来源与核验'));for(let p of src)b.append(link(p));det.append(b);panel.append(det)}
-$('report').replaceChildren(panel)}
-async function get(url){let r=await fetch(url,{cache:'no-store'});if(!r.ok)throw Error();return r.json()}
-function error(){data=null;$('sub').textContent='本期数据暂时无法读取';$('stamp').textContent='';let b=el('button','重新加载');b.onclick=()=>location.reload();$('report').replaceChildren(b)}
-async function loadDate(){let n=++request,i=$('dates').selectedIndex;$('older').disabled=i===archive.length-1;$('newer').disabled=i===0;data=null;$('report').replaceChildren();$('sub').textContent='读取中…';$('stamp').textContent='';try{let d=await get('days/'+archive[i]+'.json');if(n!==request)return;if(d.date!==archive[i])throw Error();data=d;render()}catch{if(n===request)error()}}
-$('dates').onchange=loadDate;$('older').onclick=()=>{$('dates').selectedIndex++;loadDate()};$('newer').onclick=()=>{$('dates').selectedIndex--;loadDate()};$('pre').onclick=()=>{post=false;render()};$('post').onclick=()=>{post=true;render()};
-get('index.json').then(a=>{archive=a;for(let t of a)$('dates').append(new Option(t,t));return loadDate()}).catch(error)
-
-const modal=document.querySelector('dialog');modal.addEventListener('click',e=>{if(e.target!==modal)return;const b=modal.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)modal.close()});
+'use strict'
+if(!document.getElementById('historyTab')){
+ // Old cached HTML can outlive the new assets during a rolling deployment.
+ if(!location.search.includes('edition=5'))location.replace('?edition=5')
+}else{
+const $=id=>document.getElementById(id)
+function el(tag,cls,...items){
+ const x=document.createElement(tag)
+ if(cls)x.className=cls
+ for(const child of items)if(child!=null)x.append(child)
+ return x
+}
+const p=(text,cls='small')=>el('p',cls,text),div=(cls,...a)=>el('div',cls,...a)
+function button(text,cls,fn){
+ const b=el('button',cls,text);b.onclick=fn;return b
+}
+const A=Archive,root=$('report'),picker=$('dates')
+const pct=n=>Number.isFinite(n)?(100*n).toFixed(1)+'%':'—'
+const diff=n=> (n>0?'+':'')+(n*100).toFixed(1)+' 个百分点'
+const dateFmt=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+const at=t=>t?dateFmt.format(new Date(t)):'—'
+const short=m=>m.final.split('。')[0]
+const label=v=>v===true?'命中':v===false?'未中':v==='push'?'走盘':'未判定'
+const state=v=>el('strong',v===true?'good':v===false?'bad':'small',label(v))
+const current=m=>m.revisions?.at(-1)
+const metric=(n,t)=>el('span','',el('b','',String(n)),t)
+const field=(t,v)=>div('field',el('h3','',t),p(v||'—',''))
+const heading=(a,b)=>div('menu',el('h2','',a),typeof b==='string'?p(b):b)
+const hint=(h,t)=>div('empty',el('h2','',h),p(t))
+function table(head,rows){
+ const row=(r,tag)=>el('tr','',...r.map(v=>el(tag,'',v)))
+ return div('table',el('table','',el('thead','',row(head,'th')),el('tbody','',...rows.map(x=>row(x,'td')))))
+}
+function sources(pairs=[]){
+ const links=div('links')
+ for(const [text,href] of pairs)if(/^https:\/\//.test(href)){
+  const a=el('a','',text);a.href=href;a.target='_blank';a.rel='noopener noreferrer';links.append(a)
+ }
+ return el('details','more',el('summary','','数据来源与核验'),links)
+}
+function opening(d){
+ const ms=d.matches,focus=ms.filter(m=>m.focus),study=ms.filter(m=>m.study)
+ if(!ms.length){root.append(hint(d.status==='empty'?'体彩当期暂无在售场次':'当期场次尚未核实',d.note),sources(d.sources));return}
+ const open=m=>()=>{
+  const card=$('match'+m.id)
+  card.open=true;card.querySelector('summary').focus({preventScroll:true});card.scrollIntoView({block:'start'})
+ }
+ root.append(div('metrics',metric(ms.length,'已核实'),metric(focus.length,'今日重心'),metric(study.length,'重点研究'),metric(ms.filter(m=>m.time.includes('次日')).length,'次日凌晨')))
+ const desk=div('desk')
+ const lead=el('section','',el('h2','','★ 今日重心',el('small','','证据优先')))
+ for(const m of focus)lead.append(button(m.id.slice(-3)+'　'+(current(m)?.text||short(m)),'primary',open(m)),p(current(m)?current(m).status+' · '+current(m).reason:m.focusWhy||m.case))
+ if(!focus.length)lead.append(p('本期没有符合条件的重心。'))
+ desk.append(lead)
+ if(study.length){
+  const right=el('section','',el('h2','','重点研究',el('small','',d.originalFocus?.length?'原重心保留复盘':'点击查看反证')))
+  for(const m of study){
+   const b=button(m.id.slice(-3)+'　'+(current(m)?.text||short(m)),'quick',open(m))
+   b.append(el('span','',m.study+' ›'));right.append(b)
+  }
+  desk.append(right)
+ }
+ root.append(desk)
+ for(const pair of d.pairs||[]){
+  const members=pair.map(id=>ms.find(m=>m.id===id))
+  if(members.every(Boolean))root.append(div('pair',el('b','','组合观察'),members.map(m=>m.id.slice(-3)+' '+short(m)).join('  ×  ')+'　·　按首版同时成立，单独复盘'))
+ }
+ root.append(heading('全部赛事',d.status==='partial'?'部分核验 · 点击场次展开':'点击场次展开'))
+ root.append(div('cols',...['竞彩编号','北京时间','对阵','综合判断','证据 · 覆盖'].map(x=>el('span','',x))))
+ let split=false
+ for(const m of ms){
+  if(!split&&m.time.includes('次日')){
+   const next=new Date(Date.parse(d.date)+86400000).toISOString().slice(5,10)
+   root.append(div('break',next+'　次日凌晨 · 仍属本期'));split=true
+  }
+  const rev=current(m),[level,count]=m.level.split(/\s+/)
+  const s=el('summary','',el('span','',m.id),el('span','',m.time.replace('次日','').trim()),el('b','',m.teams),
+    el('strong','',rev?rev.text:short(m)),el('span','level '+(level==='充分'?'good':''),level,el('em','',count||'')))
+  const meta=[m.league,m.study|| (m.focus?'今日重心':''),rev?.status||m.check,at(m.locked||d.locked||d.checked)+' 锁定'].filter(Boolean).join('　·　')
+  const base=A.baseline(m.pick,m.sp)
+  const box=div('detail',p(meta,'notice'),div('grid',
+    field('核心依据 · '+(m.mechanism||'赛前判断'),m.case||m.evidence),
+    field('最强反证',m.against||m.risk),
+    field('数据对比 · 主队 / 客队',m.metrics),
+    field('阵容变化',m.lineup),
+    field('首发公布时复核',m.trigger||m.risk),
+    field('初判与综合结论',m.initial+'。'+m.final)))
+  if(m.risk)box.append(field('评级说明与数据缺口',m.risk))
+  if(rev||m.check==='重新评估')box.prepend(p(rev?'最新状态：'+rev.status+' · '+rev.text:'存在需要重估的反证，原判断保留复盘。','warn'))
+  box.append(p('参考比分 '+m.score+'　·　赛前参考 '+m.editor,'meta'))
+  if(m.market)box.append(p(m.market,'meta'))
+  box.append(p(base==null?(['胜平负','双重机会'].includes(A.group(m.pick))?'缺少同口径赛前报价。':'本项不与胜平负报价直接比较。'):'同口径市场基准 '+pct(base)+' · '+at(m.spAt)+' 记录，非独立预测。','meta'))
+  if(rev){
+   box.append(p('首版：'+short(m),'meta'))
+   for(const v of m.revisions)box.append(p(at(v.at)+' · '+v.status+' · '+v.text+'。'+v.reason,'meta'))
+  }
+  const card=el('details','match',s,box);card.id='match'+m.id;root.append(card)
+ }
+ root.append(p(d.coverage||d.note,'notice'),p('评级旁的数字表示资料覆盖数。5/5 仍可能有关键反证。'+(d.groupsAt?' 分组记录于 '+at(d.groupsAt)+'。':'')),sources(d.sources))
+}
+function breakdown(rows){
+ const n=A.points(rows)
+ return div('metrics',metric(rows.length,'场次'),metric(n.n,'有效判断'),metric(n.hit,'命中'),metric(pct(n.rate),'命中率'))
+}
+function review(d,next,all){
+ const date=d?.date||next?.review.date
+ const pre=all.records.filter(x=>x.date===date)
+ const reviewed=next?.review
+ if(!pre.length){
+  root.append(hint(d?.status==='empty'?'无待复盘场次':'暂无可复盘记录',reviewed?.note||d?.note||'缺少已锁定的赛前记录。'))
+ }else{
+  root.append(breakdown(pre))
+  if(!reviewed&&!pre.some(x=>x.ft.length))root.append(p('等待正式赛果。本期赛前判断已归档。','notice'))
+  for(const x of pre){
+   const {m,r,ft}=x
+   const score=ft.length?r.score:(r?.state==='postponed'?'延期':r?.state==='unknown'?'无法核实':'待赛果')
+   const tags=[m.focus?'今日重心':'',m.study,d.originalFocus?.includes(m.id)?'原重心':''].filter(Boolean)
+   const fields=div('grid',field('综合判断',short(m)+' · '+label(x.out)),field('独立初判',m.initial+' · '+label(x.initial)),
+    field('赛前参考',m.editor+' · '+label(x.editor)),field('参考比分',m.score+' · '+(x.hit?'比分全中':x.dir?'方向对，比分错':x.dir===false?'方向错':'未判定')),
+    field('复盘',r?.reason||'尚无赛果分析。'),field('标记',tags.join(' · ')||'常规场次'))
+   if(current(m))fields.append(field('修订判断',current(m).text+' · '+label(x.revised)))
+   root.append(el('details','record',el('summary','',m.id,el('b','',m.teams),score,state(x.out)),div('detail',fields)))
+  }
+  for(const x of all.pairs.filter(x=>x.date===date))root.append(p('组合观察　'+x.ids.join(' × ')+'　'+label(x.out),'notice'))
+  for(const s of reviewed?.comments||[])root.append(p(s,'notice'))
+ }
+ if(reviewed?.sources?.length)root.append(sources(reviewed.sources))
+}
+function statsTable(groups){
+ return table(['项目','记录','有效','命中','走盘','命中率'],groups.map(([title,rows,key])=>{
+  const t=A.points(rows,key);return [title,rows.length,t.n,t.hit,t.push,pct(t.rate)]
+ }))
+}
+const unique=a=>[...new Set(a)]
+function historyPage(days){
+ const {records,pairs}=A.compile(days)
+ const first=span?new Date(Date.parse(today)-(span-1)*86400000).toISOString().slice(0,10):'0000-01-01'
+ const within=r=>r.date>=first&&r.date<=today
+ const all=records.filter(within),area=div(''),filters=div('filters')
+ function filter(label,items){
+  const sel=el('select');sel.setAttribute('aria-label',label);sel.append(new Option(label,''))
+  for(const v of unique(items))sel.append(new Option(v,v))
+  sel.onchange=draw;filters.append(sel);return sel
+ }
+ const leagues=filter('所有赛事',all.map(e=>e.m.league)),kind=filter('所有判断',all.map(e=>e.kind))
+ root.replaceChildren(heading('成绩总览',filters),area)
+ function draw(){
+  const rows=all.filter(e=>(!leagues.value||leagues.value===e.m.league)&&(!kind.value||kind.value===e.kind))
+  const scored=rows.filter(x=>x.m.pick&&x.m.pick!=='X')
+  const groups=[['综合判断',scored],['今日重心',rows.filter(x=>x.m.focus)],['重点研究',rows.filter(x=>x.m.study)],['观点分歧',rows.filter(x=>x.m.different)],['证据充分',rows.filter(x=>x.m.level.startsWith('充分'))],['证据有限',rows.filter(x=>x.m.level.startsWith('有限'))],['证据不足',rows.filter(x=>x.m.level.startsWith('不足'))]]
+  const old=rows.filter(x=>days.find(d=>d.date===x.date)?.originalFocus?.includes(x.m.id))
+  if(old.length)groups.push(['原重心',old])
+  if(!leagues.value&&!kind.value)groups.push(['组合（组）',pairs.filter(within)])
+  area.replaceChildren(breakdown(rows),p('有效样本按赛前锁定的综合判断统计。子集会重叠，组合不计入场次。','notice'))
+  if(!rows.length){area.append(hint('暂无样本','所选范围没有已归档的场次。'));return}
+  area.append(statsTable(groups),heading('同口径市场对照','仅限胜平负及双重机会'))
+  const lines=[]
+  for(const k of ['胜平负','双重机会']){
+   const rs=rows.filter(r=>r.kind===k),z=A.benchmark(rs),available=rs.filter(r=>r.base!=null)
+   if(!rs.length)continue
+   const mean=available.reduce((s,x)=>s+x.base,0)/available.length
+   lines.push([k,available.length,pct(mean),z.n,pct(z.rate),pct(z.mean),z.n?diff(z.rate-z.mean):'—'])
+  }
+  if(lines.length)area.append(table(['判断','快照数','快照均值','已判','命中率','配对基准','差值'],lines))
+  area.append(p('快照均值含待赛场次。差值仅使用有赛前报价且已判定的同一组比赛。样本少时不作优劣推断。','notice'))
+  const same=rows.filter(x=>A.comparable(x.m.pick,x.m.first,x.m.ref))
+  area.append(heading('三方同题对照','同一场次、同一命题'),statsTable([['赛前参考',same,'editor'],['独立初判',same,'initial'],['综合判断',same]]),
+   heading('分项记录','各自独立统计'),statsTable([['参考方向',rows.filter(r=>r.m.score!=='—'),'dir'],['精确比分',rows.filter(r=>r.m.score!=='—'),'hit'],['参考主张',rows.filter(r=>r.m.ref&&r.m.ref!=='X'),'editor'],['独立初判',rows.filter(r=>r.m.first&&r.m.first!=='X'),'initial'],['赛前修订',rows.filter(r=>current(r.m)),'revised']]))
+  for(const field of ['kind','league']){
+   const group=x=>field==='kind'?x.kind:x.m.league
+   area.append(heading(field==='kind'?'按判断类型':'按赛事'),statsTable(unique(rows.map(group)).map(g=>[g,rows.filter(x=>group(x)===g)])))
+  }
+  area.append(heading('销售日档案','点击查看复盘'))
+  for(const date of unique(rows.map(x=>x.date)).sort().reverse()){
+   const rs=rows.filter(x=>x.date===date),n=A.points(rs)
+   area.append(div('line',button(date,'link',()=>{selected=date;go('post')}),p(rs.length+' 场 · 有效 '+n.n+' · 命中 '+n.hit)))
+  }
+ }
+ draw()
+}
+const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date())
+let selected='',view='pre',span=7,dates=[],seq=0
+const cache=new Map()
+async function read(url){
+ const r=await fetch(url,{cache:'no-store'});if(!r.ok)throw Error('请求失败')
+ return r.json()
+}
+function day(date){
+ if(!date)return Promise.resolve(null)
+ if(!cache.has(date))cache.set(date,read('days/'+date+'.json').then(d=>{if(d.date!==date)throw Error('日期错误');return d}).catch(e=>{cache.delete(date);throw e}))
+ return cache.get(date)
+}
+async function loadMany(list){
+ const queue=[...list],out=[]
+ await Promise.all(Array.from({length:Math.min(5,queue.length)},async()=>{while(queue.length)out.push(await day(queue.shift()))}))
+ return out
+}
+function failure(){root.replaceChildren(hint('数据暂时无法完整读取','未将缺失数据计为零。'),button('重新读取','link',()=>location.reload()))}
+async function go(page){
+ const rev=++seq,prev=view;view=page
+ for(const id of ['pre','post','historyTab'])$(id).setAttribute('aria-pressed',String(page===id))
+ const hist=page==='historyTab'
+ $('picker').hidden=hist;$('ranges').hidden=!hist
+ for(const b of $('ranges').children)b.setAttribute('aria-pressed',String(+b.dataset.span===span))
+ root.replaceChildren(p('读取中…'));$('stamp').textContent=''
+ try{
+  if(hist){
+   $('title').textContent='历史成绩'
+   $('stamp').textContent='按北京时间销售日统计'
+   const ds=await loadMany(dates.filter(d=>!span||Date.parse(today)-Date.parse(d)<span*86400000))
+   if(rev===seq)historyPage(ds)
+   return
+  }
+  const latest=await day(dates[0]);if(rev!==seq)return
+  const options=page==='post'?unique([...dates,latest.review.date]).sort().reverse():dates
+  if(prev==='pre'&&page==='post'&&selected===dates[0])selected=latest.review.date
+  if(!options.includes(selected))selected=options[0]
+  picker.replaceChildren(...options.map(d=>new Option(d,d)));picker.value=selected
+  $('older').disabled=picker.selectedIndex===options.length-1;$('newer').disabled=picker.selectedIndex===0
+  const d=await day(dates.includes(selected)?selected:null)
+  if(rev!==seq)return
+  const w=new Date(selected+'T12:00:00+08:00').toLocaleDateString('zh-CN',{weekday:'short',timeZone:'Asia/Shanghai'})
+  $('title').replaceChildren(selected.slice(5).replace('-',' / '),el('span','',selected.slice(0,4)+' 年 · '+w+(page==='post'?' · 复盘销售日':'')))
+  root.replaceChildren()
+  if(page==='pre'){
+   $('stamp').textContent=(d.edition||'V42')+'　更新于 '+at(d.updated||d.checked)+' · 北京时间'
+   opening(d)
+  }else{
+   const ds=await loadMany(dates.filter(s=>s>=selected))
+   if(rev!==seq)return
+   const next=ds.sort((a,b)=>b.date.localeCompare(a.date)).find(x=>x.review.date===selected)
+   $('stamp').textContent=next?'复盘发布于 '+at(next.checked)+' · 北京时间':'暂无当日复盘'
+   review(d,next,A.compile(ds))
+  }
+ }catch(e){if(rev===seq)failure()}
+}
+picker.onchange=()=>{selected=picker.value;go(view)}
+for(const id of ['pre','post','historyTab'])$(id).onclick=()=>{if(id==='pre'&&view!=='pre')selected=dates[0];go(id)}
+$('older').onclick=()=>{picker.selectedIndex++;picker.onchange()}
+$('newer').onclick=()=>{picker.selectedIndex--;picker.onchange()}
+for(const b of $('ranges').children)b.onclick=()=>{span=+b.dataset.span;go('historyTab')}
+const dialog=document.querySelector('dialog')
+$('help').onclick=()=>dialog.showModal()
+dialog.querySelector('button').onclick=()=>dialog.close()
+dialog.onclick=e=>{if(e.target===dialog&& !dialog.matches(':hover'))dialog.close()}
+read('index.json').then(a=>{dates=a;selected=a[0];return go(view)}).catch(failure)
+}
