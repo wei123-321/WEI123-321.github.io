@@ -140,6 +140,64 @@ function statsTable(groups){
  }))
 }
 const unique=a=>[...new Set(a)]
+function trendPoints(rows){
+ const totals=new Map()
+ for(const r of rows){
+  if(r.kind!=='胜平负'||typeof r.out!=='boolean')continue
+  const x=totals.get(r.date)||{hit:0,n:0}
+  x.hit+=Number(r.out);x.n++;totals.set(r.date,x)
+ }
+ let n=0,hit=0
+ const pts=[...totals.keys()].sort().map(date=>{
+  const t=totals.get(date);n+=t.n;hit+=t.hit
+  return {date,hit,n,rate:hit/n}
+ })
+ return n>=10&&pts.length>=3?pts:[]
+}
+function drawTrend(rows,area){
+ const pts=trendPoints(rows)
+ if(!pts.length)return
+ const svg=(tag,props,text)=>{
+  const e=document.createElementNS('http://www.w3.org/2000/svg',tag)
+  for(const [k,v] of Object.entries(props))e.setAttribute(k,v)
+  if(text)e.textContent=text
+  return e
+ }
+ const chart=svg('svg',{viewBox:'0 0 540 152',role:'img','aria-label':'本期累计胜平负单选命中率，由 '+pct(pts[0].rate)+' 至 '+pct(pts.at(-1).rate)})
+ for(const y of [12,67,122]){
+  chart.append(svg('line',{x1:49,x2:514,y1:y,y2:y,stroke:'#dedbd5'}),svg('text',{x:1,y:y+4},Math.round((122-y)/1.1)+'%'))
+ }
+ const x=i=>49+i*465/(pts.length-1),y=t=>122-110*t.rate
+ chart.append(svg('polyline',{points:pts.map((t,i)=>x(i)+','+y(t)).join(' '),fill:'none',stroke:'#982f2b','stroke-width':2}))
+ pts.forEach((t,i)=>{
+  const dot=svg('circle',{cx:x(i),cy:y(t),r:pts.length>40?1.5:3,fill:'#982f2b'})
+  dot.append(svg('title',{},t.date+' · '+t.hit+'/'+t.n+' · '+pct(t.rate)));chart.append(dot)
+  if([0,Math.floor(pts.length/2),pts.length-1].includes(i))chart.append(svg('text',{x:x(i),y:146,'text-anchor':'middle'},t.date.slice(5)))
+ })
+ area.append(heading('单选走势','所选时段内累计命中率'),div('trend',chart))
+}
+function overview(rows,area){
+ const singles=rows.filter(r=>r.kind==='胜平负'),focus=rows.filter(r=>r.m.focus)
+ const single=A.points(singles),f=A.points(focus),n=A.points(rows)
+ const mixed=new Set(focus.map(r=>r.kind)).size>1
+ const count=rows.filter(r=>r.m.pick&&r.m.pick!=='X').length
+ const tile=(name,value,sub)=>div('tile',el('span','',name),el('b','',String(value)),p(sub))
+ const summary=(t,group)=>t.n?t.hit+' / '+t.n+' 命中':group.length?group.length+' 场 · 暂无有效结果':'暂无记录'
+ area.replaceChildren(div('overview',
+  tile('胜平负单选命中率',pct(single.rate),summary(single,singles)),
+  tile('每日重心命中率',mixed?'分项查看':pct(f.rate),mixed?'详见深度分析':summary(f,focus)),
+  tile('有效预测场次',n.n,(count-n.n-n.push)+' 未判 · '+n.push+' 走盘'),
+  tile('判断覆盖率',pct(count/rows.length),count+' / '+rows.length+' 场已判断')))
+ const category=r=>r.kind==='双重机会'?(r.m.pick==='HA'?'分胜负':oldPick(r.m)?'不败（旧版）':'受让方不败'):r.kind==='胜平负'?'胜平负单选':r.kind
+ const data=rows.filter(r=>r.m.pick!=='X')
+ if(data.length){
+  area.append(heading('分类表现','未判和走盘不计入命中率'),table(['判断类型','命中 / 有效','命中率'],unique(data.map(category)).map(k=>{
+   const t=A.points(data.filter(r=>category(r)===k))
+   return [k,t.n?t.hit+' / '+t.n:'待判',pct(t.rate)]
+  })))
+ }
+ drawTrend(rows,area)
+}
 function historyPage(days){
  const {records,pairs}=A.compile(days)
  const first=span?new Date(Date.parse(today)-(span-1)*86400000).toISOString().slice(0,10):'0000-01-01'
@@ -152,10 +210,12 @@ function historyPage(days){
  }
  const versions=unique(days.filter(d=>d.matches.length).map(d=>d.edition||'V42')).sort().reverse()
  const version=filter('按版本查看',versions)
+ if(versions.length===1)version.hidden=true
  if(versions.length){version.value=versions[0];version.options[0].disabled=true}
  const edition=date=>days.find(d=>d.date===date)?.edition||'V42'
  const leagues=filter('所有赛事',all.map(e=>e.m.league)),kind=filter('所有判断',all.map(e=>e.kind))
  root.replaceChildren(heading('成绩总览',filters),area)
+ let expanded=false
  function draw(){
   const rows=all.filter(e=>(!version.value||edition(e.date)===version.value)&&(!leagues.value||leagues.value===e.m.league)&&(!kind.value||kind.value===e.kind))
   const scored=rows.filter(x=>x.m.pick&&x.m.pick!=='X')
@@ -163,9 +223,20 @@ function historyPage(days){
   const old=rows.filter(x=>days.find(d=>d.date===x.date)?.originalFocus?.includes(x.m.id))
   if(old.length)groups.push(['原重心',old])
   if(!leagues.value&&!kind.value)groups.push(['组合（组）',pairs.filter(x=>within(x)&&(!version.value||edition(x.date)===version.value))])
-  area.replaceChildren(breakdown(rows),p('单选仅含主胜、平局、客胜。不败单独统计。混合类型不合算命中率，旧版按原判据复盘。','notice'))
-  if(!rows.length){area.append(hint('暂无样本','所选范围没有已归档的场次。'));return}
-  area.append(byType(rows),heading('分组记录','按首版标记'),statsTable(groups),heading('同口径市场对照','仅限胜平负及双重机会'))
+  if(!rows.length){area.replaceChildren(hint('暂无样本','所选范围没有已归档的场次。'));return}
+  overview(rows,area)
+  area.append(heading('每日复盘',version.value+' · 按销售日'))
+  for(const date of unique(rows.map(x=>x.date)).sort().reverse()){
+   const rs=rows.filter(x=>x.date===date),n=A.points(rs),b=button(date,'daylink',()=>{selected=date;go('post')})
+   b.append(el('span','',rs.length+' 场 · '+(n.n?n.n+' 场已判':n.push?'走盘 '+n.push:'暂无有效结果')+'　›'));area.append(b)
+  }
+  const deep=el('details','more deep',el('summary','','深度分析',el('span','small','市场对照、分组与分项记录')))
+  deep.open=expanded;deep.ontoggle=()=>{if(deep.isConnected)expanded=deep.open}
+  area.append(deep)
+  deep.append(heading('分组记录','按首版标记'),statsTable(groups))
+  const focus=rows.filter(x=>x.m.focus)
+  if(new Set(focus.map(x=>x.kind)).size>1)deep.append(heading('重心分类','分别统计'),byType(focus))
+  deep.append(heading('同口径市场对照','仅限胜平负及双重机会'))
   const lines=[]
   for(const k of ['胜平负','双重机会']){
    const rs=rows.filter(r=>r.kind===k),z=A.benchmark(rs),available=rs.filter(r=>r.base!=null)
@@ -173,20 +244,16 @@ function historyPage(days){
    const mean=available.reduce((s,x)=>s+x.base,0)/available.length
    lines.push([k,available.length,pct(mean),z.n,pct(z.rate),pct(z.mean),z.n?diff(z.rate-z.mean):'—'])
   }
-  if(lines.length)area.append(table(['判断','快照数','快照均值','已判','命中率','配对基准','差值'],lines))
-  area.append(p('快照均值含待赛场次。差值仅使用有赛前报价且已判定的同一组比赛。样本少时不作优劣推断。','notice'))
+  if(lines.length)deep.append(table(['判断','快照数','快照均值','已判','命中率','配对基准','差值'],lines))
+  deep.append(p('快照均值含待赛场次。差值仅使用有赛前报价且已判定的同一组比赛。样本少时不作优劣推断。','notice'))
   const same=rows.filter(x=>A.comparable(x.m.pick,x.m.first,x.m.ref))
-  area.append(heading('三方同题对照','同一场次、同一命题'),statsTable([['赛前参考',same,'editor'],['独立初判',same,'initial'],['综合判断',same]]),
+  deep.append(heading('三方同题对照','同一场次、同一命题'),statsTable([['赛前参考',same,'editor'],['独立初判',same,'initial'],['综合判断',same]]),
    heading('分项记录','各自独立统计'),statsTable([['参考方向',rows.filter(r=>r.m.score!=='—'),'dir'],['精确比分',rows.filter(r=>r.m.score!=='—'),'hit'],['参考主张',rows.filter(r=>r.m.ref&&r.m.ref!=='X'),'editor'],['独立初判',rows.filter(r=>r.m.first&&r.m.first!=='X'),'initial'],['赛前修订',rows.filter(r=>current(r.m)),'revised']]))
   for(const field of ['league']){
    const group=x=>field==='kind'?x.kind:x.m.league
-   area.append(heading(field==='kind'?'按判断类型':'按赛事'),statsTable(unique(rows.map(group)).map(g=>[g,rows.filter(x=>group(x)===g)])))
+   deep.append(heading(field==='kind'?'按判断类型':'按赛事'),statsTable(unique(rows.map(group)).map(g=>[g,rows.filter(x=>group(x)===g)])))
   }
-  area.append(heading('销售日档案','点击查看复盘'))
-  for(const date of unique(rows.map(x=>x.date)).sort().reverse()){
-   const rs=rows.filter(x=>x.date===date),n=A.points(rs.filter(x=>x.kind==='胜平负'))
-   area.append(div('line',button(date,'link',()=>{selected=date;go('post')}),p(rs.length+' 场 · 单选有效 '+n.n+' · 命中 '+n.hit)))
-  }
+
  }
  draw()
 }
