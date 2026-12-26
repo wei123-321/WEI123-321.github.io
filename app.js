@@ -22,6 +22,7 @@ const at=t=>t?dateFmt.format(new Date(t)):'—'
 const short=m=>m.final.split('。')[0]
 const label=v=>v===true?'命中':v===false?'未中':v==='push'?'走盘':'未判定'
 const state=v=>el('strong',v===true?'good':v===false?'bad':'small',label(v))
+const oldPick=m=>A.legacy?A.legacy(m):['HD','DA'].includes(m.pick)
 const current=m=>m.revisions?.at(-1)
 const metric=(n,t)=>el('span','',el('b','',String(n)),t)
 const field=(t,v)=>div('field',el('h3','',t),p(v||'—',''))
@@ -39,7 +40,7 @@ function sources(pairs=[]){
  return el('details','more',el('summary','','数据来源与核验'),links)
 }
 function opening(d){
- const ms=d.matches,focus=ms.filter(m=>m.focus),study=ms.filter(m=>m.study)
+ const ms=d.matches,focus=ms.filter(m=>m.focus&&!oldPick(m)),study=ms.filter(m=>m.study&&!oldPick(m))
  if(!ms.length){root.append(hint(d.status==='empty'?'体彩当期暂无在售场次':'当期场次尚未核实',d.note),sources(d.sources));return}
  const open=m=>()=>{
   const card=$('match'+m.id)
@@ -52,7 +53,7 @@ function opening(d){
  if(!focus.length)lead.append(p('本期没有符合条件的重心。'))
  desk.append(lead)
  if(study.length){
-  const right=el('section','',el('h2','','重点研究',el('small','',d.originalFocus?.length?'原重心保留复盘':'点击查看反证')))
+  const right=el('section','',el('h2','','重点研究',el('small','',d.originalFocus?.length?'旧标记见复盘':'点击查看反证')))
   for(const m of study){
    const b=button(m.id.slice(-3)+'　'+(current(m)?.text||short(m)),'quick',open(m))
    b.append(el('span','',m.study+' ›'));right.append(b)
@@ -62,8 +63,10 @@ function opening(d){
  root.append(desk)
  for(const pair of d.pairs||[]){
   const members=pair.map(id=>ms.find(m=>m.id===id))
-  if(members.every(Boolean))root.append(div('pair',el('b','','组合观察'),members.map(m=>m.id.slice(-3)+' '+short(m)).join('  ×  ')+'　·　按首版同时成立，单独复盘'))
+  if(members.every(m=>m&&!oldPick(m)))root.append(div('pair',el('b','','组合观察'),members.map(m=>m.id.slice(-3)+' '+short(m)).join('  ×  ')+'　·　按首版同时成立，单独复盘'))
  }
+ const past=ms.filter(oldPick)
+ if(past.length)root.append(p('旧版存档 · '+past.map(m=>m.id.slice(-3)).join('、')+' 缺少可追溯的让球记录，仅保留原判断供复盘，不列入当前重心、研究或组合。','notice'))
  root.append(heading('全部赛事',d.status==='partial'?'部分核验 · 点击场次展开':'点击场次展开'))
  root.append(div('cols',...['竞彩编号','北京时间','对阵','综合判断','证据 · 覆盖'].map(x=>el('span','',x))))
  let split=false
@@ -74,8 +77,8 @@ function opening(d){
   }
   const rev=current(m),[level,count]=m.level.split(/\s+/)
   const s=el('summary','',el('span','',m.id),el('span','',m.time.replace('次日','').trim()),el('b','',m.teams),
-    el('strong','',rev?rev.text:short(m)),el('span','level '+(level==='充分'?'good':''),level,el('em','',count||'')))
-  const meta=[m.league,m.study|| (m.focus?'今日重心':''),rev?.status||m.check,at(m.locked||d.locked||d.checked)+' 锁定'].filter(Boolean).join('　·　')
+    el('strong','',rev?rev.text:oldPick(m)?'旧版存档 · 展开查看':short(m)),el('span','level '+(level==='充分'?'good':''),level,el('em','',count||'')))
+  const meta=[m.league,oldPick(m)?'旧版存档':m.study|| (m.focus?'今日重心':''),rev?.status||m.check,at(m.locked||d.locked||d.checked)+' 锁定'].filter(Boolean).join('　·　')
   const base=A.baseline(m.pick,m.sp)
   const box=div('detail',p(meta,'notice'),div('grid',
     field('核心依据 · '+(m.mechanism||'赛前判断'),m.case||m.evidence),
@@ -84,6 +87,7 @@ function opening(d){
     field('阵容变化',m.lineup),
     field('首发公布时复核',m.trigger||m.risk),
     field('初判与综合结论',m.initial+'。'+m.final)))
+  if(Number.isInteger(m.homeHandicap))box.append(p('体彩主队让球数 '+(m.homeHandicap>0?'+':'')+m.homeHandicap+' · '+at(m.lineAt),'meta'))
   if(m.risk)box.append(field('评级说明与数据缺口',m.risk))
   if(rev||m.check==='重新评估')box.prepend(p(rev?'最新状态：'+rev.status+' · '+rev.text:'存在需要重估的反证，原判断保留复盘。','warn'))
   box.append(p('参考比分 '+m.score+'　·　赛前参考 '+m.editor,'meta'))
@@ -98,8 +102,8 @@ function opening(d){
  root.append(p(d.coverage||d.note,'notice'),p('评级旁的数字表示资料覆盖数。5/5 仍可能有关键反证。'+(d.groupsAt?' 分组记录于 '+at(d.groupsAt)+'。':'')),sources(d.sources))
 }
 function breakdown(rows){
- const n=A.points(rows)
- return div('metrics',metric(rows.length,'场次'),metric(n.n,'有效判断'),metric(n.hit,'命中'),metric(pct(n.rate),'命中率'))
+ const singles=rows.filter(x=>x.kind==='胜平负'),n=A.points(singles)
+ return div('metrics',metric(rows.length,'场次'),metric(singles.length,'胜平负单选'),metric(n.n,'单选已判'),metric(pct(n.rate),'单选命中率'))
 }
 function review(d,next,all){
  const date=d?.date||next?.review.date
@@ -108,7 +112,7 @@ function review(d,next,all){
  if(!pre.length){
   root.append(hint(d?.status==='empty'?'无待复盘场次':'暂无可复盘记录',reviewed?.note||d?.note||'缺少已锁定的赛前记录。'))
  }else{
-  root.append(breakdown(pre))
+  root.append(breakdown(pre),byType(pre))
   if(!reviewed&&!pre.some(x=>x.ft.length))root.append(p('等待正式赛果。本期赛前判断已归档。','notice'))
   for(const x of pre){
    const {m,r,ft}=x
@@ -125,9 +129,14 @@ function review(d,next,all){
  }
  if(reviewed?.sources?.length)root.append(sources(reviewed.sources))
 }
+function byType(rows){
+ return statsTable(unique(rows.map(r=>r.kind)).map(k=>[k,rows.filter(r=>r.kind===k)]))
+}
 function statsTable(groups){
  return table(['项目','记录','有效','命中','走盘','命中率'],groups.map(([title,rows,key])=>{
-  const t=A.points(rows,key);return [title,rows.length,t.n,t.hit,t.push,pct(t.rate)]
+  const t=A.points(rows,key)
+  const categories=new Set(rows.filter(r=>r.m&&typeof r[key||'out']==='boolean').map(r=>key==='dir'||key==='hit'?key:A.group(({editor:r.m.ref,initial:r.m.first,revised:current(r.m)?.code})[key]||r.m.pick)))
+  return [title,rows.length,t.n,t.hit,t.push,categories.size>1?'分项查看':pct(t.rate)]
  }))
 }
 const unique=a=>[...new Set(a)]
@@ -141,18 +150,22 @@ function historyPage(days){
   for(const v of unique(items))sel.append(new Option(v,v))
   sel.onchange=draw;filters.append(sel);return sel
  }
+ const versions=unique(days.filter(d=>d.matches.length).map(d=>d.edition||'V42')).sort().reverse()
+ const version=filter('按版本查看',versions)
+ if(versions.length){version.value=versions[0];version.options[0].disabled=true}
+ const edition=date=>days.find(d=>d.date===date)?.edition||'V42'
  const leagues=filter('所有赛事',all.map(e=>e.m.league)),kind=filter('所有判断',all.map(e=>e.kind))
  root.replaceChildren(heading('成绩总览',filters),area)
  function draw(){
-  const rows=all.filter(e=>(!leagues.value||leagues.value===e.m.league)&&(!kind.value||kind.value===e.kind))
+  const rows=all.filter(e=>(!version.value||edition(e.date)===version.value)&&(!leagues.value||leagues.value===e.m.league)&&(!kind.value||kind.value===e.kind))
   const scored=rows.filter(x=>x.m.pick&&x.m.pick!=='X')
   const groups=[['综合判断',scored],['今日重心',rows.filter(x=>x.m.focus)],['重点研究',rows.filter(x=>x.m.study)],['观点分歧',rows.filter(x=>x.m.different)],['证据充分',rows.filter(x=>x.m.level.startsWith('充分'))],['证据有限',rows.filter(x=>x.m.level.startsWith('有限'))],['证据不足',rows.filter(x=>x.m.level.startsWith('不足'))]]
   const old=rows.filter(x=>days.find(d=>d.date===x.date)?.originalFocus?.includes(x.m.id))
   if(old.length)groups.push(['原重心',old])
-  if(!leagues.value&&!kind.value)groups.push(['组合（组）',pairs.filter(within)])
-  area.replaceChildren(breakdown(rows),p('有效样本按赛前锁定的综合判断统计。子集会重叠，组合不计入场次。','notice'))
+  if(!leagues.value&&!kind.value)groups.push(['组合（组）',pairs.filter(x=>within(x)&&(!version.value||edition(x.date)===version.value))])
+  area.replaceChildren(breakdown(rows),p('单选仅含主胜、平局、客胜。不败单独统计。混合类型不合算命中率，旧版按原判据复盘。','notice'))
   if(!rows.length){area.append(hint('暂无样本','所选范围没有已归档的场次。'));return}
-  area.append(statsTable(groups),heading('同口径市场对照','仅限胜平负及双重机会'))
+  area.append(byType(rows),heading('分组记录','按首版标记'),statsTable(groups),heading('同口径市场对照','仅限胜平负及双重机会'))
   const lines=[]
   for(const k of ['胜平负','双重机会']){
    const rs=rows.filter(r=>r.kind===k),z=A.benchmark(rs),available=rs.filter(r=>r.base!=null)
@@ -165,14 +178,14 @@ function historyPage(days){
   const same=rows.filter(x=>A.comparable(x.m.pick,x.m.first,x.m.ref))
   area.append(heading('三方同题对照','同一场次、同一命题'),statsTable([['赛前参考',same,'editor'],['独立初判',same,'initial'],['综合判断',same]]),
    heading('分项记录','各自独立统计'),statsTable([['参考方向',rows.filter(r=>r.m.score!=='—'),'dir'],['精确比分',rows.filter(r=>r.m.score!=='—'),'hit'],['参考主张',rows.filter(r=>r.m.ref&&r.m.ref!=='X'),'editor'],['独立初判',rows.filter(r=>r.m.first&&r.m.first!=='X'),'initial'],['赛前修订',rows.filter(r=>current(r.m)),'revised']]))
-  for(const field of ['kind','league']){
+  for(const field of ['league']){
    const group=x=>field==='kind'?x.kind:x.m.league
    area.append(heading(field==='kind'?'按判断类型':'按赛事'),statsTable(unique(rows.map(group)).map(g=>[g,rows.filter(x=>group(x)===g)])))
   }
   area.append(heading('销售日档案','点击查看复盘'))
   for(const date of unique(rows.map(x=>x.date)).sort().reverse()){
-   const rs=rows.filter(x=>x.date===date),n=A.points(rs)
-   area.append(div('line',button(date,'link',()=>{selected=date;go('post')}),p(rs.length+' 场 · 有效 '+n.n+' · 命中 '+n.hit)))
+   const rs=rows.filter(x=>x.date===date),n=A.points(rs.filter(x=>x.kind==='胜平负'))
+   area.append(div('line',button(date,'link',()=>{selected=date;go('post')}),p(rs.length+' 场 · 单选有效 '+n.n+' · 命中 '+n.hit)))
   }
  }
  draw()
