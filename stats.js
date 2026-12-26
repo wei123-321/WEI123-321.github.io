@@ -66,6 +66,13 @@ const Archive=(()=>{
   const a=rows.filter(r=>Number.isFinite(r.base)&&bool(r.out)),p=points(a)
   return {...p,mean:a.length?a.reduce((n,r)=>n+r.base,0)/a.length:null}
  }
- return {labels,valid,comparable,result,baseline,points,compile,benchmark,group,bool}
+ function permitted(k,line){
+  if(!valid(k))return false
+  if(/^[HA]CP:\+?0\.5$/.test(k))return false
+  if(!['HD','DA'].includes(k))return true
+  return Number.isInteger(line)&& (k==='HD'?line>0:line<0)
+ }
+ const legacy=m=>!permitted(m.pick,m.homeHandicap)
+ return {permitted,legacy,labels,valid,comparable,result,baseline,points,compile,benchmark,group,bool}
 })()
 if(typeof module!=='undefined')module.exports=Archive
