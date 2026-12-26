@@ -52,12 +52,14 @@ const Archive=(()=>{
     const hit=ref&&bool(judge('H'))?Number(ref[1])===s[0]&&Number(ref[2])===s[1]:null
     const dir=ref?judge(+ref[1]>+ref[2]?'H':+ref[1]===+ref[2]?'D':'A'):null
     const latest=m.revisions?.at(-1)
-    const row={date:d.date,m,r:r?.teams===m.teams?r:null,ft:s,hit,dir,out:judge(m.pick),initial:judge(m.first),editor:judge(m.ref),revised:latest?judge(latest.code):null,base:baseline(m.pick,m.sp),kind:group(m.pick)}
+    const lock=m.revisions?.find(v=>v.officialSingle&&['H','D','A'].includes(v.code))
+    const pick=lock?.code||m.pick
+    const row={date:d.date,original:m,originalOut:judge(m.pick),m:lock?{...m,pick,final:lock.text,level:lock.level,focus:false,study:'',different:false}:m,r:r?.teams===m.teams?r:null,ft:s,hit,dir,out:judge(pick),initial:judge(m.first),editor:judge(m.ref),revised:latest?judge(latest.code):null,base:baseline(pick,lock?lock.sp:m.sp),kind:group(pick)}
     records.push(row);these.push(row)
    }
    for(const ids of d.pairs||[]){
     const items=ids.map(i=>these.find(e=>e.m.id===i))
-    pairs.push({date:d.date,ids,out:items.every(x=>bool(x?.out))?items.every(x=>x.out):null})
+    pairs.push({date:d.date,ids,out:items.every(x=>bool(x?.originalOut))?items.every(x=>x.originalOut):null})
    }
   }
   return {records,pairs}
